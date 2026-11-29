@@ -1,4 +1,4 @@
-import { CalendarSync, CalendarDays, CalendarRange, Copy, Eraser, Loader2, MoreHorizontal, Rows3, Share, Clock3, Users } from 'lucide-react'
+import { BrushCleaning, CalendarSync, CalendarDays, CalendarRange, Copy, Eraser, Loader2, MoreHorizontal, Rows3, Share, Clock3, Users } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PageBody, PageHeader } from '../../components/PageHeader'
@@ -253,6 +253,36 @@ export function SemanaPage() {
     })
   }
 
+  const limpiarSemana = () => {
+    const n = semana.asignaciones.length
+    const libresSemana = libres.libres.filter((l) => l.fecha >= lunes && l.fecha <= semana.domingo)
+    if (n === 0 && libresSemana.length === 0) return toast.show('Esta semana ya está vacía.')
+    const partes = [n ? `los ${n} turnos` : '', libresSemana.length ? `${libresSemana.length === 1 ? 'el día libre marcado' : `los ${libresSemana.length} días libres marcados`}` : '']
+      .filter(Boolean)
+      .join(' y ')
+    setPendiente({
+      titulo: '¿Limpiar la semana?',
+      mensaje: `Se quitan ${partes} de la semana del ${rangoSemana(lunes)}, con sus horas corregidas y ausencias. Los días que estaban confirmados vuelven a quedar pendientes. Vas a poder deshacerlo.`,
+      label: 'Limpiar semana',
+      danger: true,
+      run: async () => {
+        const { deshacer, guardado } = semana.aplicar([{ desde: lunes, hasta: semana.domingo, empleado: null, filas: [] }])
+        const quitados = await Promise.all(libresSemana.map((l) => libres.marcar(l.empleado_id, l.fecha, false)))
+        toast.show(`Se limpió la semana del ${rangoSemana(lunes)}`, {
+          action: {
+            label: 'Deshacer',
+            onClick: () => {
+              semana.aplicar(deshacer)
+              for (const l of libresSemana) libres.marcar(l.empleado_id, l.fecha, true)
+            },
+          },
+        })
+        const ok = await guardado
+        if (!ok || quitados.some((x) => !x)) toast.show('No se pudo limpiar toda la semana. Revisá la conexión y probá de nuevo.', { tone: 'error' })
+      },
+    })
+  }
+
   const accionesDia = (fecha: string): MenuItem[] => [
     {
       label: 'Copiar día anterior',
@@ -288,6 +318,7 @@ export function SemanaPage() {
 
   const menuMovil: MenuItem[] = [
     { label: 'Copiar semana anterior', description: `Reemplaza la semana del ${rangoSemana(lunes)}`, icon: <CalendarSync size={16} />, onSelect: copiarSemana },
+    { label: 'Limpiar semana', description: 'Quita todos los horarios de la semana', icon: <BrushCleaning size={16} />, danger: true, onSelect: limpiarSemana },
     ...accionesDia(dia).map((it) => ({ ...it, label: it.label === 'Vaciar día' ? `Vaciar ${fechaCorta(dia)}` : `${it.label} (${fechaCorta(dia)})` })),
   ]
 
@@ -313,9 +344,14 @@ export function SemanaPage() {
             {vista === 'mes' ? null : desktop ? (
               <>
                 {!soloLectura && (
-                  <Button onClick={copiarSemana} icon={<CalendarSync size={16} />} disabled={cargando}>
-                    Copiar semana anterior
-                  </Button>
+                  <>
+                    <Button onClick={limpiarSemana} icon={<BrushCleaning size={16} />} disabled={cargando || (semana.asignaciones.length === 0 && !libres.libres.length)}>
+                      Limpiar semana
+                    </Button>
+                    <Button onClick={copiarSemana} icon={<CalendarSync size={16} />} disabled={cargando}>
+                      Copiar semana anterior
+                    </Button>
+                  </>
                 )}
                 <Button variant="primary" onClick={() => setCompartir(true)} icon={<Share size={16} />} disabled={cargando || visibles.length === 0}>
                   Compartir
