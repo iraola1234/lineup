@@ -14,7 +14,12 @@ export type PagoPropina = {
 
 export type DiaPropina = {
   fecha: string
+  /** Lo que se reparte ese día: tarjeta + su parte del efectivo. */
   monto: number
+  /** Propina en tarjeta cargada ese día. */
+  tarjeta: number
+  /** Parte del efectivo de la semana que le toca al día (efectivo / 7). */
+  efectivo: number
   /** Horas reales de ese día de quienes participan. */
   horas: number
   /** Pesos por hora trabajada ese día. */
@@ -31,8 +36,10 @@ export type PersonaPropina = {
 }
 
 export type RepartoSemana = {
-  /** Suma de la semana. */
+  /** Suma de la semana (tarjeta + efectivo). */
   total: number
+  tarjeta: number
+  efectivo: number
   /** Propina de días en los que nadie que participa trabajó (no se puede repartir). */
   sinRepartir: number
   horas: number
@@ -41,21 +48,25 @@ export type RepartoSemana = {
 }
 
 /**
- * La propina se carga por día y se reparte ese mismo día entre quienes trabajaron,
- * por igual por hora real (el ausente no suma). A cada persona se le paga la suma
- * de la semana.
+ * La propina en tarjeta se carga por día. El efectivo se junta en la semana y se divide
+ * en partes iguales entre los 7 días, sumándose a la tarjeta de cada uno. Lo de cada día
+ * se reparte ese mismo día entre quienes trabajaron, por igual por hora real (el ausente
+ * no suma). A cada persona se le paga la suma de la semana.
  */
 export function repartirPorDia(
   dias: string[],
   montos: Map<string, number>,
   turnos: Asignacion[],
   participa: (empleadoId: string) => boolean,
+  efectivo = 0,
 ): RepartoSemana {
+  const efectivoDia = dias.length ? efectivo / dias.length : 0
   const personas = new Map<string, PersonaPropina>()
   const resumen: DiaPropina[] = []
   let sinRepartir = 0
   for (const fecha of dias) {
-    const monto = montos.get(fecha) ?? 0
+    const tarjeta = montos.get(fecha) ?? 0
+    const monto = tarjeta + efectivoDia
     const horasDia = new Map<string, number>()
     for (const a of turnos) {
       if (a.fecha_jornada !== fecha || !participa(a.empleado_id)) continue
@@ -65,7 +76,7 @@ export function repartirPorDia(
     const horas = [...horasDia.values()].reduce((s, h) => s + h, 0)
     const valorHora = horas > 0 ? monto / horas : 0
     if (monto > 0 && horas === 0) sinRepartir += monto
-    resumen.push({ fecha, monto, horas, valorHora, personas: horasDia.size })
+    resumen.push({ fecha, monto, tarjeta, efectivo: efectivoDia, horas, valorHora, personas: horasDia.size })
     for (const [id, h] of horasDia) {
       const p = personas.get(id) ?? { horas: 0, parte: 0, porDia: new Map() }
       const parte = h * valorHora
@@ -78,6 +89,8 @@ export function repartirPorDia(
   for (const p of personas.values()) p.parte = Math.round(p.parte * 100) / 100
   return {
     total: resumen.reduce((s, d) => s + d.monto, 0),
+    tarjeta: resumen.reduce((s, d) => s + d.tarjeta, 0),
+    efectivo: efectivoDia * dias.length,
     sinRepartir,
     horas: resumen.reduce((s, d) => s + d.horas, 0),
     dias: resumen,
@@ -89,22 +102,25 @@ const fmt = new Intl.NumberFormat('es-UY', { maximumFractionDigits: 0 })
 /** 12345.6 → "$ 12.346" */
 export const fmtPesos = (n: number) => `$ ${fmt.format(Math.round(n))}`
 
-/** Montos de cada día de la semana y pagos registrados. */
+/** Montos en tarjeta de cada día, efectivo de la semana y pagos registrados. */
 export function usePropinaSemana(localId: string, lunes: string, domingo: string) {
   const [montos, setMontos] = useState<Map<string, number>>(new Map())
+  const [efectivo, setEfectivo] = useState(0)
   const [pagos, setPagos] = useState<PagoPropina[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const reload = useCallback(async () => {
     if (!supabase) return
-    const [m, p] = await Promise.all([
+    const [m, p, e] = await Promise.all([
       supabase.from('propinas_dia').select('fecha, monto').eq('local_id', localId).gte('fecha', lunes).lte('fecha', domingo),
       supabase.from('pagos_propina').select('*').eq('local_id', localId).eq('lunes', lunes),
+      supabase.from('propinas_semana').select('efectivo').eq('local_id', localId).eq('lunes', lunes).maybeSingle(),
     ])
-    if (m.error || p.error) setError('No se pudo cargar la propina.')
+    if (m.error || p.error || e.error) setError('No se pudo cargar la propina.')
     else {
       setMontos(new Map((m.data ?? []).map((x) => [x.fecha as string, Number(x.monto)])))
+      setEfectivo(Number(e.data?.efectivo ?? 0))
       setPagos(((p.data ?? []) as PagoPropina[]).map((x) => ({ ...x, monto: Number(x.monto) })))
       setError(null)
     }
@@ -114,6 +130,7 @@ export function usePropinaSemana(localId: string, lunes: string, domingo: string
   useEffect(() => {
     setLoading(true)
     setMontos(new Map())
+    setEfectivo(0)
     setPagos([])
     reload()
   }, [reload])
@@ -131,6 +148,18 @@ export function usePropinaSemana(localId: string, lunes: string, domingo: string
         ? await supabase.from('propinas_dia').upsert({ local_id: localId, fecha, monto: n, actualizado_en: new Date().toISOString() }, { onConflict: 'local_id,fecha' })
         : await supabase.from('propinas_dia').delete().eq('local_id', localId).eq('fecha', fecha)
     if (error) setMontos(antes)
+    return !error
+  }
+
+  /** Guarda el efectivo juntado en la semana (se reparte en partes iguales entre los 7 días). */
+  const guardarEfectivo = async (n: number) => {
+    if (!supabase) return false
+    const antes = efectivo
+    setEfectivo(n)
+    const { error } = await supabase
+      .from('propinas_semana')
+      .upsert({ local_id: localId, lunes, efectivo: n, actualizado_en: new Date().toISOString() }, { onConflict: 'local_id,lunes' })
+    if (error) setEfectivo(antes)
     return !error
   }
 
@@ -157,5 +186,5 @@ export function usePropinaSemana(localId: string, lunes: string, domingo: string
     return !error
   }
 
-  return { montos, pagos, loading, error, reload, guardarDia, marcarPagados, desmarcar }
+  return { montos, efectivo, pagos, loading, error, reload, guardarDia, guardarEfectivo, marcarPagados, desmarcar }
 }

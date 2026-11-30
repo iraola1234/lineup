@@ -35,9 +35,9 @@ export function PropinasPage() {
 
   const empPorId = useMemo(() => new Map(empleados.map((e) => [e.id, e])), [empleados])
   const reparto = useMemo(
-    () => repartirPorDia(dias, propina.montos, semana.asignaciones, (id) => empPorId.get(id)?.participa_propina ?? false),
+    () => repartirPorDia(dias, propina.montos, semana.asignaciones, (id) => empPorId.get(id)?.participa_propina ?? false, propina.efectivo),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [lunes, propina.montos, semana.asignaciones, empPorId],
+    [lunes, propina.montos, propina.efectivo, semana.asignaciones, empPorId],
   )
 
   const ordenArea = new Map(areas.map((a, i) => [a.id, i]))
@@ -71,6 +71,12 @@ export function PropinasPage() {
   const guardarDia = async (fecha: string, n: number) => {
     const ok = await propina.guardarDia(fecha, n)
     if (!ok) toast.show('No se pudo guardar la propina. Probá de nuevo.', { tone: 'error' })
+    return ok
+  }
+
+  const guardarEfectivo = async (n: number) => {
+    const ok = await propina.guardarEfectivo(n)
+    if (!ok) toast.show('No se pudo guardar el efectivo. Probá de nuevo.', { tone: 'error' })
     return ok
   }
 
@@ -145,7 +151,7 @@ export function PropinasPage() {
               className="flex flex-col gap-3 rounded-2xl border border-line bg-card p-4 shadow-card lg:sticky lg:top-6 lg:p-5"
             >
               <div className="flex items-baseline justify-between">
-                <h2 className="m-0 text-[13px] font-medium text-muted">Propina de cada día</h2>
+                <h2 className="m-0 text-[13px] font-medium text-muted">Tarjeta de cada día</h2>
                 {esAdmin && <span className="text-[11px] text-faint">Se guarda sola</span>}
               </div>
               <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
@@ -160,9 +166,39 @@ export function PropinasPage() {
                   />
                 ))}
               </ul>
-              <div className="flex items-baseline justify-between border-t border-line pt-3">
+              <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+                <div className="flex items-baseline justify-between">
+                  <h2 className="m-0 text-[13px] font-medium text-muted">Efectivo de la semana</h2>
+                  {propina.efectivo > 0 && (
+                    <span className="font-mono text-[11px] text-faint">
+                      ÷ 7 = {fmtPesos(propina.efectivo / 7)} por día
+                    </span>
+                  )}
+                </div>
+                {esAdmin ? (
+                  <InputPesos valor={propina.efectivo} ariaLabel="Propina en efectivo de la semana" onGuardar={guardarEfectivo} />
+                ) : (
+                  <span className="font-mono text-[15px] font-semibold">{propina.efectivo > 0 ? fmtPesos(propina.efectivo) : '—'}</span>
+                )}
+                <span className="text-[11px] text-faint">Se divide en partes iguales entre los 7 días y se suma a la tarjeta de cada uno.</span>
+              </div>
+              <div className="flex flex-col gap-1 border-t border-line pt-3">
+                {reparto.efectivo > 0 && (
+                  <>
+                    <div className="flex items-baseline justify-between text-[13px] text-muted">
+                      <span>Tarjeta</span>
+                      <span className="font-mono">{fmtPesos(reparto.tarjeta)}</span>
+                    </div>
+                    <div className="flex items-baseline justify-between text-[13px] text-muted">
+                      <span>Efectivo</span>
+                      <span className="font-mono">{fmtPesos(reparto.efectivo)}</span>
+                    </div>
+                  </>
+                )}
+                <div className="flex items-baseline justify-between">
                 <span className="text-[13px] font-semibold">Total de la semana</span>
                 <span className="font-mono text-[22px] leading-none font-semibold tracking-tight">{fmtPesos(reparto.total)}</span>
+                </div>
               </div>
               {reparto.sinRepartir > 0 && (
                 <p className="m-0 flex items-start gap-1.5 text-xs text-warn">
@@ -367,7 +403,69 @@ const leerMonto = (t: string) =>
       .replace(',', '.') || '0',
   )
 
-/** Fila de un día: monto (editable por el admin) y cómo se reparte. */
+/** Campo de pesos que se guarda solo al salir (o con Enter). */
+function InputPesos({
+  valor,
+  ariaLabel,
+  onGuardar,
+  disabled = false,
+  title,
+}: {
+  valor: number
+  ariaLabel: string
+  onGuardar: (n: number) => Promise<boolean>
+  disabled?: boolean
+  title?: string
+}) {
+  const [texto, setTexto] = useState(valor ? Math.round(valor).toLocaleString('es-UY') : '')
+  const [estado, setEstado] = useState<'quieto' | 'guardando' | 'ok'>('quieto')
+  useEffect(() => {
+    setTexto(valor ? Math.round(valor).toLocaleString('es-UY') : '')
+  }, [valor, ariaLabel])
+
+  const guardar = async () => {
+    const n = leerMonto(texto)
+    if (!Number.isFinite(n) || n < 0 || Math.round(n) === Math.round(valor)) return
+    setEstado('guardando')
+    const ok = await onGuardar(n)
+    setEstado(ok ? 'ok' : 'quieto')
+    if (ok) setTimeout(() => setEstado('quieto'), 1500)
+  }
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+  }
+
+  return (
+    <label
+      title={title}
+      className={`flex h-10 items-center rounded-xl border transition-colors ${
+        disabled
+          ? 'cursor-not-allowed border-divider bg-foot'
+          : 'border-line bg-card shadow-xs focus-within:border-olive focus-within:ring-2 focus-within:ring-olive/20 hover:border-line-strong'
+      }`}
+    >
+      <span className="pl-3 font-mono text-sm text-muted">$</span>
+      <input
+        inputMode="numeric"
+        autoComplete="off"
+        placeholder="0"
+        aria-label={ariaLabel}
+        value={texto}
+        onChange={(e) => setTexto(e.target.value)}
+        disabled={disabled}
+        onBlur={guardar}
+        onKeyDown={onKey}
+        className="h-full min-w-0 flex-1 bg-transparent px-1.5 font-mono text-[15px] font-semibold outline-none disabled:cursor-not-allowed disabled:text-faint"
+      />
+      <span className="flex w-8 justify-center text-muted" aria-live="polite">
+        {estado === 'guardando' && <Loader2 size={14} className="animate-spin" aria-label="Guardando" />}
+        {estado === 'ok' && <Check size={15} strokeWidth={2.6} className="text-olive" aria-label="Guardado" />}
+      </span>
+    </label>
+  )
+}
+
+/** Fila de un día: tarjeta (editable por el admin), su parte del efectivo y cómo se reparte. */
 function MontoDia({
   dia,
   hoy,
@@ -378,39 +476,23 @@ function MontoDia({
   dia: DiaPropina
   hoy: string
   editable: boolean
-  /** Sin turnos ese día no hay a quién repartirle: no se carga (salvo que ya haya un monto, para poder borrarlo). */
+  /** Sin turnos ese día no hay a quién repartirle: no se carga tarjeta (salvo que ya haya un monto, para poder borrarlo). */
   sinTurnos: boolean
   onGuardar: (n: number) => Promise<boolean>
 }) {
-  const bloqueado = sinTurnos && !(dia.monto > 0)
-  const [texto, setTexto] = useState(dia.monto ? Math.round(dia.monto).toLocaleString('es-UY') : '')
-  const [estado, setEstado] = useState<'quieto' | 'guardando' | 'ok'>('quieto')
-  useEffect(() => {
-    setTexto(dia.monto ? Math.round(dia.monto).toLocaleString('es-UY') : '')
-  }, [dia.monto, dia.fecha])
-
-  const guardar = async () => {
-    const n = leerMonto(texto)
-    if (!Number.isFinite(n) || n < 0 || Math.round(n) === Math.round(dia.monto)) return
-    setEstado('guardando')
-    const ok = await onGuardar(n)
-    setEstado(ok ? 'ok' : 'quieto')
-    if (ok) setTimeout(() => setEstado('quieto'), 1500)
-  }
-  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-  }
+  const bloqueado = sinTurnos && !(dia.tarjeta > 0)
   const futuro = dia.fecha > hoy
-  const detalle =
+  const reparte =
     dia.monto > 0 && dia.horas === 0
       ? 'nadie trabajó'
       : dia.horas > 0
-        ? `${dia.personas} pers. · ${fmtHoras(dia.horas)}${dia.monto > 0 ? ` · ${fmtValor(dia.valorHora)}/h` : ''}`
+        ? `${dia.personas} pers.${dia.efectivo > 0 ? '' : ` · ${fmtHoras(dia.horas)}`}${dia.monto > 0 ? ` · ${fmtValor(dia.valorHora)}/h` : ''}`
         : sinTurnos
           ? 'sin turnos'
           : futuro
             ? ''
             : 'nadie que participe trabajó'
+  const detalle = [dia.efectivo > 0 ? `+ ${fmtValor(dia.efectivo)} efectivo` : '', reparte].filter(Boolean).join(' · ')
 
   return (
     <li className="flex items-center gap-3">
@@ -420,36 +502,21 @@ function MontoDia({
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         {editable ? (
-          <label
+          <InputPesos
+            valor={dia.tarjeta}
+            ariaLabel={`Propina en tarjeta del ${DIAS[indiceDia(dia.fecha)].toLowerCase()} ${numeroDia(dia.fecha)}`}
+            onGuardar={onGuardar}
+            disabled={bloqueado}
             title={bloqueado ? 'Este día no tiene turnos cargados' : undefined}
-            className={`flex h-10 items-center rounded-xl border transition-colors ${
-              bloqueado
-                ? 'cursor-not-allowed border-divider bg-foot'
-                : 'border-line bg-card shadow-xs focus-within:border-olive focus-within:ring-2 focus-within:ring-olive/20 hover:border-line-strong'
-            }`}
-          >
-            <span className="pl-3 font-mono text-sm text-muted">$</span>
-            <input
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="0"
-              aria-label={`Propina del ${DIAS[indiceDia(dia.fecha)].toLowerCase()} ${numeroDia(dia.fecha)}`}
-              value={texto}
-              onChange={(e) => setTexto(e.target.value)}
-              disabled={bloqueado}
-              onBlur={guardar}
-              onKeyDown={onKey}
-              className="h-full min-w-0 flex-1 bg-transparent px-1.5 font-mono text-[15px] font-semibold outline-none disabled:cursor-not-allowed disabled:text-faint"
-            />
-            <span className="flex w-8 justify-center text-muted" aria-live="polite">
-              {estado === 'guardando' && <Loader2 size={14} className="animate-spin" aria-label="Guardando" />}
-              {estado === 'ok' && <Check size={15} strokeWidth={2.6} className="text-olive" aria-label="Guardado" />}
-            </span>
-          </label>
+          />
         ) : (
-          <span className="font-mono text-[15px] font-semibold">{dia.monto > 0 ? fmtPesos(dia.monto) : '—'}</span>
+          <span className="font-mono text-[15px] font-semibold">{dia.tarjeta > 0 ? fmtPesos(dia.tarjeta) : '—'}</span>
         )}
-        {detalle && <span className={`truncate font-mono text-[11px] ${dia.monto > 0 && dia.horas === 0 ? 'text-warn' : 'text-faint'}`}>{detalle}</span>}
+        {detalle && (
+          <span title={detalle} className={`truncate font-mono text-[11px] ${dia.monto > 0 && dia.horas === 0 ? 'text-warn' : 'text-faint'}`}>
+            {detalle}
+          </span>
+        )}
       </span>
     </li>
   )
