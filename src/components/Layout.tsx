@@ -1,4 +1,4 @@
-import { BarChart3, CalendarDays, CircleCheckBig, KeyRound, LogOut, Settings, Wallet, type LucideIcon } from 'lucide-react'
+import { BarChart3, CalendarDays, CircleCheckBig, CreditCard, KeyRound, LogOut, Settings, Wallet, type LucideIcon } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { useData } from '../lib/data'
@@ -13,6 +13,9 @@ const secciones: { to: string; label: string; Icon: LucideIcon; end: boolean }[]
   { to: '/propinas', label: 'Propinas', Icon: Wallet, end: false },
   { to: '/mes', label: 'Mes', Icon: BarChart3, end: false },
 ]
+
+/** Solo para el administrador. */
+const seccionesCaja = [{ to: '/vouchers', label: 'Vouchers', Icon: CreditCard, end: false }]
 
 /**
  * Celular: contenido a pantalla completa + navegación inferior.
@@ -53,6 +56,10 @@ function LayoutInterno() {
           ))}
           {esAdmin && (
             <>
+              <span className="px-3 pt-5 pb-1.5 text-[11px] font-medium tracking-wide text-faint uppercase">Caja</span>
+              {seccionesCaja.map((s) => (
+                <SideLink key={s.to} {...s} />
+              ))}
               <span className="px-3 pt-5 pb-1.5 text-[11px] font-medium tracking-wide text-faint uppercase">Ajustes</span>
               <SideLink to="/configuracion" end={false} label="Configuración" Icon={Settings} />
             </>
@@ -93,9 +100,9 @@ function LayoutInterno() {
         {/* Navegación inferior (celular) */}
         <nav
           aria-label="Secciones"
-          className="grid grid-cols-4 border-t border-line bg-card/95 px-2 pb-[max(10px,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden"
+          className={`grid ${esAdmin ? 'grid-cols-5' : 'grid-cols-4'} border-t border-line bg-card/95 px-2 pb-[max(10px,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden`}
         >
-          {secciones.map(({ to, label, Icon, end }) => (
+          {[...secciones, ...(esAdmin ? seccionesCaja : [])].map(({ to, label, Icon, end }) => (
             <NavLink
               key={to}
               to={to}

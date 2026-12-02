@@ -12,6 +12,8 @@ import { CierrePage } from './pages/cierre/CierrePage'
 import { MesPage } from './pages/mes/MesPage'
 import { PropinasPage } from './pages/propinas/PropinasPage'
 import { SemanaPage } from './pages/semana/SemanaPage'
+import { CierreCajaPage } from './pages/vouchers/CierreCajaPage'
+import { VouchersPage } from './pages/vouchers/VouchersPage'
 
 function Splash() {
   return (
@@ -45,6 +47,8 @@ function AppRoutes() {
           <Route path="cierre" element={<CierrePage />} />
           <Route path="propinas" element={<PropinasPage />} />
           <Route path="mes" element={<MesPage />} />
+          <Route path="vouchers" element={esAdmin ? <VouchersPage /> : <Navigate to="/" replace />} />
+          <Route path="vouchers/:id" element={esAdmin ? <CierreCajaPage /> : <Navigate to="/" replace />} />
           <Route path="configuracion" element={esAdmin ? <ConfiguracionPage /> : <Navigate to="/" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
