@@ -47,7 +47,7 @@ Cómo es el ticket:
 - Si un dato no se lee, dejalo vacío ("") o en 0; no inventes. Si una foto no es un reporte de transacciones, devolvé listas vacías.
 - Si hay varios reportes (lotes distintos), poné en lote/terminal/fecha/hora los del primero y en cada voucher y total el lote al que pertenece.
 
-Respondé SOLO llamando a la herramienta "registrar_reporte".`
+Respondé SOLO llamando a la herramienta "registrar_reporte", sin texto antes ni después.`
 
 const HERRAMIENTA = {
   name: 'registrar_reporte',
@@ -152,7 +152,7 @@ Deno.serve(async (req) => {
         max_tokens: 8000,
         system: INSTRUCCIONES,
         tools: [HERRAMIENTA],
-        tool_choice: { type: 'tool', name: 'registrar_reporte' },
+        tool_choice: { type: 'auto' },
         messages: [
           {
             role: 'user',
@@ -172,9 +172,26 @@ Deno.serve(async (req) => {
       return json({ error: 'La IA no pudo leer las fotos. Probá de nuevo.' }, 502)
     }
     const respuesta = await r.json()
-    const uso = respuesta.content?.find((c: { type: string }) => c.type === 'tool_use')
-    if (!uso?.input) return json({ error: 'La IA no devolvió datos. Probá con una foto más nítida.' }, 502)
-    return json(uso.input)
+    const bloques: { type: string; input?: unknown; text?: string }[] = respuesta.content ?? []
+    const uso = bloques.find((c) => c.type === 'tool_use')
+    if (uso?.input) return json(uso.input)
+    // Si respondió en texto, se toma el JSON que haya en la respuesta
+    const texto = bloques
+      .filter((c) => c.type === 'text')
+      .map((c) => c.text ?? '')
+      .join('\n')
+    const inicio = texto.indexOf('{')
+    const fin = texto.lastIndexOf('}')
+    if (inicio >= 0 && fin > inicio) {
+      try {
+        const datos = JSON.parse(texto.slice(inicio, fin + 1))
+        if (Array.isArray(datos.vouchers)) return json(datos)
+      } catch {
+        // no era JSON
+      }
+    }
+    console.error('Respuesta sin datos', JSON.stringify(respuesta).slice(0, 500))
+    return json({ error: 'La IA no devolvió datos. Probá con una foto más nítida.' }, 502)
   } catch (e) {
     console.error(e)
     return json({ error: 'Error inesperado leyendo las fotos' }, 500)
