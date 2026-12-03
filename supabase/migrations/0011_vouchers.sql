@@ -50,6 +50,7 @@ create table if not exists public.cierre_vouchers (
   foreign key (cierre_id, local_id) references public.cierres_caja (id, local_id) on delete cascade
 );
 create index if not exists cierre_vouchers_cierre_idx on public.cierre_vouchers (cierre_id);
+create index if not exists cierre_vouchers_reporte_idx on public.cierre_vouchers (reporte_id);
 
 create table if not exists public.cierre_totales_pos (
   id             uuid primary key default gen_random_uuid(),
