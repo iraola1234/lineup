@@ -15,13 +15,14 @@ type Props = {
   onAbrir: (emp: Empleado, fecha: string) => void
   onVerDia: (fecha: string) => void
   soloLectura?: boolean
+  puedeEditar?: (e: Empleado) => boolean
 }
 
 /**
  * Celular: la semana completa en una pantalla. Filas = personas, columnas = días.
  * Cada casillero muestra entrada y salida con el color del turno; tocarlo abre el editor.
  */
-export function SemanaMovil({ grupos, dias, hoy, turnosDe, esLibre, horasSemana, onAbrir, onVerDia, soloLectura = false }: Props) {
+export function SemanaMovil({ grupos, dias, hoy, turnosDe, esLibre, horasSemana, onAbrir, onVerDia, soloLectura = false, puedeEditar = () => true }: Props) {
   const todos = grupos.flatMap((g) => g.empleados)
   const totales = dias.map((d) => {
     const t = todos.flatMap((e) => turnosDe(e.id, d))
@@ -90,7 +91,7 @@ export function SemanaMovil({ grupos, dias, hoy, turnosDe, esLibre, horasSemana,
                     <button
                       key={d}
                       type="button"
-                      disabled={soloLectura}
+                      disabled={soloLectura || !puedeEditar(e)}
                       onClick={() => onAbrir(e, d)}
                       aria-label={`${e.nombre}, ${fechaCorta(d)}: ${
                         turnos.length ? turnos.map((a) => `${a.nombre_turno} ${rango(a)}`).join(', ') : esLibre(e.id, d) ? 'día libre' : 'sin turno'

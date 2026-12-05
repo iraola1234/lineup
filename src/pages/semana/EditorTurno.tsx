@@ -1,10 +1,11 @@
-import { Check, Clock, Plus, Trash2, TreePalm } from 'lucide-react'
+import { Check, Clock, Lock, Plus, Trash2, TreePalm } from 'lucide-react'
 import { useState } from 'react'
 import { Avatar, Button, Sheet, inputCls } from '../../components/ui'
 import { TURNO_COLORS, turnoColor } from '../../lib/colors'
 import { fechaLarga } from '../../lib/fechas'
 import { corta, duracion, fmtHoras, hhmm } from '../../lib/time'
-import type { Asignacion, Empleado, OpcionTurno, TipoTurno } from '../../lib/types'
+import { momentoPorHora } from '../../lib/semana'
+import type { Asignacion, Empleado, Momento, OpcionTurno, TipoTurno } from '../../lib/types'
 import { HorasContrato, rango } from './helpers'
 
 type Props = {
@@ -24,10 +25,12 @@ type Props = {
   /** Día libre pedido con antelación (vale como sin turno para los cálculos). */
   libre: boolean
   onLibre: (on: boolean) => void
+  /** ¿Puede asignar turnos de este momento? (encargado que arma solo su división) */
+  permitido?: (momento: Momento) => boolean
 }
 
 /** Hoja para asignar o cambiar el turno de una persona en un día. */
-export function EditorTurno({ open, emp, fecha, turnos, tipos, horasSemana, onClose, onSet, onAdd, onRemove, libre, onLibre }: Props) {
+export function EditorTurno({ open, emp, fecha, turnos, tipos, horasSemana, onClose, onSet, onAdd, onRemove, libre, onLibre, permitido = () => true }: Props) {
   if (!emp) return null
   return (
     <Sheet
@@ -49,6 +52,7 @@ export function EditorTurno({ open, emp, fecha, turnos, tipos, horasSemana, onCl
         onRemove={onRemove}
         libre={libre}
         onLibre={onLibre}
+        permitido={permitido}
       />
     </Sheet>
   )
@@ -56,21 +60,27 @@ export function EditorTurno({ open, emp, fecha, turnos, tipos, horasSemana, onCl
 
 function Contenido({
   emp,
-  turnos,
-  tipos,
+  turnos: todos,
+  tipos: todosLosTipos,
   horasSemana,
   onSet,
   onAdd,
   onRemove,
   libre,
   onLibre,
+  permitido = () => true,
 }: Omit<Props, 'open' | 'emp' | 'fecha' | 'onClose'> & { emp: Empleado }) {
+  // Los turnos de otra división se muestran pero no se tocan
+  const ajenos = todos.filter((a) => !permitido(a.momento ?? momentoPorHora(a.inicio_plan)))
+  const turnos = todos.filter((a) => !ajenos.includes(a))
+  const tipos = todosLosTipos.filter((t) => permitido(t.momento ?? momentoPorHora(t.inicio)))
   const actualOtro = turnos.length === 1 && turnos[0].tipo_turno_id === null ? turnos[0] : null
   const [agregando, setAgregando] = useState(false)
   const [otroAbierto, setOtroAbierto] = useState(!!actualOtro)
   const [inicio, setInicio] = useState(actualOtro ? hhmm(actualOtro.inicio_plan) : '')
   const [fin, setFin] = useState(actualOtro ? hhmm(actualOtro.fin_plan) : '')
-  const otroValido = inicio !== '' && fin !== '' && inicio !== fin
+  const otroPermitido = inicio === '' || permitido(momentoPorHora(inicio))
+  const otroValido = inicio !== '' && fin !== '' && inicio !== fin && otroPermitido
 
   const elegir = (op: Exclude<OpcionTurno, null>) => (agregando ? onAdd(op) : onSet(op))
   const seleccionado = (t: TipoTurno) => !agregando && turnos.length === 1 && turnos[0].tipo_turno_id === t.id
@@ -86,6 +96,16 @@ function Contenido({
           <HorasContrato horas={horasSemana} contrato={emp.horas_contrato_semana} />
         </span>
       </div>
+
+      {ajenos.length > 0 && (
+        <div className="flex items-start gap-2 rounded-xl border border-line bg-foot px-3.5 py-2.5 text-[13px] text-muted">
+          <Lock size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>
+            De otra división (no la manejás):{' '}
+            <span className="font-medium text-ink-2">{ajenos.map((a) => `${a.nombre_turno} ${rango(a)}`).join(', ')}</span>
+          </span>
+        </div>
+      )}
 
       {turnos.length > 1 && (
         <section className="flex flex-col gap-2">
@@ -174,7 +194,7 @@ function Contenido({
             </span>
             <span className="text-xs text-muted">Entrada y salida a mano</span>
           </button>
-          {!agregando && (
+          {!agregando && ajenos.length === 0 && (
             <button
               type="button"
               aria-pressed={libre}
@@ -212,7 +232,9 @@ function Contenido({
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs text-muted">
-                {otroValido ? (
+                {!otroPermitido ? (
+                  <span className="text-danger">Ese horario es de una división que no manejás</span>
+                ) : otroValido ? (
                   <>
                     <span className="font-mono font-semibold text-ink">{fmtHoras(duracion(inicio, fin))}</span>
                     {fin < inicio && ' · termina al día siguiente'}

@@ -65,6 +65,8 @@ export type Miembro = {
   nombre: string
   /** Ficha de empleado de esta persona, si también trabaja en el local. */
   empleado_id: string | null
+  /** Encargado que también arma los horarios de sus divisiones. */
+  puede_planificar?: boolean
 }
 
 export type Invitacion = {

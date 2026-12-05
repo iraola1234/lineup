@@ -22,7 +22,7 @@ function useAhora(activo: boolean) {
 }
 
 /** Un día por horas: columnas = horas (05–02), filas = personas por área. Tocar una fila abre el editor. */
-export function DiaPorHoras({ grupos, turnosDe, esLibre, fecha, onAbrir, soloLectura = false }: VistaProps) {
+export function DiaPorHoras({ grupos, turnosDe, esLibre, fecha, onAbrir, soloLectura = false, puedeEditar = () => true }: VistaProps) {
   const ahora = useAhora(fecha === hoyISO())
 
   return (
@@ -65,14 +65,15 @@ export function DiaPorHoras({ grupos, turnosDe, esLibre, fecha, onAbrir, soloLec
             {empleados.map((e, idx) => {
               const turnos = turnosDe(e.id, fecha)
               const libre = turnos.length === 0 && esLibre(e.id, fecha)
+              const ro = soloLectura || !puedeEditar(e)
               const resumen = turnos.length ? turnos.map((a) => `${a.nombre_turno} ${rango(a)}`).join(', ') : libre ? 'día libre' : 'sin turno'
               return (
                 <button
                   key={e.id}
                   type="button"
-                  disabled={soloLectura}
+                  disabled={ro}
                   onClick={() => onAbrir(e, fecha)}
-                  aria-label={`${e.nombre}: ${resumen}${soloLectura ? '' : '. Editar turno'}`}
+                  aria-label={`${e.nombre}: ${resumen}${ro ? '' : '. Editar turno'}`}
                   className={`group flex h-14 w-full items-center gap-3 px-4 text-left transition-colors enabled:hover:bg-head enabled:active:bg-hover disabled:cursor-default lg:px-5 ${
                     idx > 0 ? 'border-t border-divider' : ''
                   }`}
@@ -96,7 +97,7 @@ export function DiaPorHoras({ grupos, turnosDe, esLibre, fecha, onAbrir, soloLec
                         Día libre
                       </span>
                     )}
-                    {turnos.length === 0 && !libre && !soloLectura && (
+                    {turnos.length === 0 && !libre && !ro && (
                       <span className="absolute inset-y-0 left-1 flex items-center text-xs text-faint transition-colors group-hover:text-muted">
                         Sin turno · asignar
                       </span>

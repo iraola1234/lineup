@@ -85,6 +85,8 @@ export type VistaProps = {
   esLibre: (empleadoId: string, fecha: string) => boolean
   /** Encargados: ven pero no editan. */
   soloLectura?: boolean
+  /** Encargado que arma horarios: ¿puede editar a esta persona? */
+  puedeEditar?: (e: Empleado) => boolean
 }
 
 export const horasTotales = (turnos: Asignacion[]) => turnos.reduce((s, a) => s + (a.ausente ? 0 : Number(a.horas_plan)), 0)

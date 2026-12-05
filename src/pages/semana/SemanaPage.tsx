@@ -11,9 +11,10 @@ import { DIAS_LETRA, addDays, diasDeSemana, fechaCorta, fechaLarga, hoyISO, indi
 import { useLocal, useLocalId } from '../../lib/local'
 import { useLibres } from '../../lib/libres'
 import { nombreMes, useMes } from '../../lib/mes'
-import { aFila, copiarFila, filaDesdeOpcion, useSemana, type Cambio } from '../../lib/semana'
+import { aFila, copiarFila, filaDesdeOpcion, momentoPorHora, useSemana, type Cambio, type FilaTurno } from '../../lib/semana'
+import { areaDeCierre } from '../../lib/divisiones'
 import { corta, fmtHoras } from '../../lib/time'
-import type { Asignacion, Empleado, OpcionTurno } from '../../lib/types'
+import type { Asignacion, Empleado, Momento, OpcionTurno } from '../../lib/types'
 import { useIsDesktop } from '../../lib/useMedia'
 import { Compartir } from './Compartir'
 import { DiaPorHoras } from './DiaPorHoras'
@@ -29,8 +30,9 @@ type Pendiente = { titulo: string; mensaje: string; label: string; danger?: bool
 
 export function SemanaPage() {
   const localId = useLocalId()
-  const { local, esAdmin } = useLocal()
-  const soloLectura = !esAdmin
+  const { local, esAdmin, planifico, puedoPlanificar } = useLocal()
+  // Admin: todo. Encargado habilitado: solo sus divisiones. El resto: solo lectura.
+  const soloLectura = !planifico
   const { areas, empleados, tiposActivos: tipos, loading: cargandoDatos, error: errorDatos } = useData()
   const desktop = useIsDesktop()
   const toast = useToast()
@@ -88,9 +90,40 @@ export function SemanaPage() {
   const grupos = useMemo(() => porArea(areas, visibles), [areas, visibles])
   const activos = useMemo(() => new Set(empleados.filter((e) => e.activo).map((e) => e.id)), [empleados])
 
+  /* ---------- Permisos por división ---------- */
+
+  const empPorId = useMemo(() => new Map(empleados.map((e) => [e.id, e])), [empleados])
+  /** ¿Puede tocar un turno de este empleado en este momento (día/noche)? */
+  const puedoTurno = (empId: string, momento: Momento) => esAdmin || puedoPlanificar(areaDeCierre(areas, empPorId.get(empId)?.area_id) ?? '', momento)
+  /** ¿Puede editar algo de este empleado (alguna de sus divisiones)? */
+  const puedoEmp = (emp: Empleado) => esAdmin || puedoPlanificar(areaDeCierre(areas, emp.area_id) ?? '', null)
+  const momentoFila = (f: FilaTurno) => f.momento ?? momentoPorHora(f.inicio_plan)
+
+  /**
+   * Un encargado solo cambia sus divisiones: en cada rango se dejan tal cual los turnos
+   * de otras divisiones y se descarta lo que pida para ellas.
+   */
+  const acotar = (cambios: Cambio[]) => {
+    if (esAdmin) return { cambios, omitidos: 0 }
+    let omitidos = 0
+    const res = cambios.map((c) => {
+      const ajenos = semana.asignaciones
+        .filter((a) => a.fecha_jornada >= c.desde && a.fecha_jornada <= c.hasta && (c.empleado === null || a.empleado_id === c.empleado))
+        .filter((a) => !puedoTurno(a.empleado_id, a.momento))
+        .map(aFila)
+      const propios = c.filas.filter((f) => puedoTurno(f.empleado_id, momentoFila(f)))
+      omitidos += c.filas.length - propios.length
+      return { ...c, filas: [...ajenos, ...propios] }
+    })
+    return { cambios: res, omitidos }
+  }
+  const aplicarSemana = (cambios: Cambio[]) => semana.aplicar(acotar(cambios).cambios)
+
   /* ---------- Cambios (con deshacer) ---------- */
 
-  const aplicar = (cambios: Cambio[], mensaje: string) => {
+  const aplicar = (cambiosPedidos: Cambio[], mensajePedido: string) => {
+    const { cambios, omitidos } = acotar(cambiosPedidos)
+    const mensaje = omitidos ? `${mensajePedido} · ${omitidos} de otras divisiones no se tocaron` : mensajePedido
     const { deshacer, guardado } = semana.aplicar(cambios)
     toast.show(mensaje, {
       action: {
@@ -117,7 +150,7 @@ export function SemanaPage() {
     const nombre = `${emp.nombre.split(' ')[0]} · ${fechaCorta(fecha)}`
     const turnos = turnosDe(emp.id, fecha)
     // Si tenía turnos ese día, se quitan (con deshacer)
-    const quitados = on && turnos.length ? semana.aplicar([{ desde: fecha, hasta: fecha, empleado: emp.id, filas: [] }]) : null
+    const quitados = on && turnos.length ? aplicarSemana([{ desde: fecha, hasta: fecha, empleado: emp.id, filas: [] }]) : null
     libres.marcar(emp.id, fecha, on).then((ok) => {
       if (!ok) toast.show('No se pudo guardar el día libre. Probá de nuevo.', { tone: 'error' })
     })
@@ -135,8 +168,9 @@ export function SemanaPage() {
 
   /** Arrastrar un día libre: lo pasa (o copia) a otro casillero; si ahí había turnos, se quitan. */
   const moverLibre = (origen: Empleado, fecha: string, destino: Empleado, fechaDestino: string, copiar: boolean) => {
+    if (!puedoEmp(destino)) return toast.show(`${destino.nombre.split(' ')[0]} es de otra división.`, { tone: 'error' })
     const turnos = turnosDe(destino.id, fechaDestino)
-    const quitados = turnos.length ? semana.aplicar([{ desde: fechaDestino, hasta: fechaDestino, empleado: destino.id, filas: [] }]) : null
+    const quitados = turnos.length ? aplicarSemana([{ desde: fechaDestino, hasta: fechaDestino, empleado: destino.id, filas: [] }]) : null
     const yaEraLibre = esLibre(destino.id, fechaDestino)
     Promise.all([libres.marcar(destino.id, fechaDestino, true), copiar ? true : libres.marcar(origen.id, fecha, false)]).then((r) => {
       if (r.some((ok) => !ok)) toast.show('No se pudo guardar el día libre. Probá de nuevo.', { tone: 'error' })
@@ -194,6 +228,7 @@ export function SemanaPage() {
   const mover = (id: string, destino: Empleado, fecha: string, copiar: boolean) => {
     const a = semana.asignaciones.find((x) => x.id === id)
     if (!a || (a.empleado_id === destino.id && a.fecha_jornada === fecha)) return
+    if (!puedoTurno(destino.id, a.momento)) return toast.show(`Ese turno es de una división que no manejás para ${destino.nombre.split(' ')[0]}.`, { tone: 'error' })
     const cambios: Cambio[] = []
     if (!copiar) {
       const restoOrigen = turnosDe(a.empleado_id, a.fecha_jornada)
@@ -217,8 +252,10 @@ export function SemanaPage() {
         const src = await semana.leerRango(addDays(lunes, -7), addDays(lunes, -1))
         if (!src) return toast.show('No se pudo leer la semana anterior. Probá de nuevo.', { tone: 'error' })
         if (src.length === 0) return toast.show('La semana anterior no tiene turnos para copiar.', { tone: 'error' })
-        const filas = src.filter((a) => activos.has(a.empleado_id)).map((a) => copiarFila(a, { fecha_jornada: addDays(a.fecha_jornada, 7) }))
-        aplicar([{ desde: lunes, hasta: semana.domingo, empleado: null, filas }], `Se copiaron ${filas.length} turnos de la semana anterior`)
+        const filas = src
+          .filter((a) => activos.has(a.empleado_id) && puedoTurno(a.empleado_id, a.momento))
+          .map((a) => copiarFila(a, { fecha_jornada: addDays(a.fecha_jornada, 7) }))
+        aplicar([{ desde: lunes, hasta: semana.domingo, empleado: null, filas }], `Se copiaron ${filas.length} turnos de la semana anterior${esAdmin ? '' : ' (tu división)'}`)
       },
     })
 
@@ -234,16 +271,16 @@ export function SemanaPage() {
           const src = ayer >= lunes ? semana.asignaciones.filter((a) => a.fecha_jornada === ayer) : await semana.leerRango(ayer, ayer)
           if (!src) return toast.show('No se pudo leer el día anterior.', { tone: 'error' })
           if (src.length === 0) return toast.show(`El ${fechaCorta(ayer)} no tiene turnos para copiar.`, { tone: 'error' })
-          const filas = src.filter((a) => activos.has(a.empleado_id)).map((a) => copiarFila(a, { fecha_jornada: fecha }))
-          aplicar([{ desde: fecha, hasta: fecha, empleado: null, filas }], `Se copiaron ${filas.length} turnos del ${fechaCorta(ayer)}`)
+          const filas = src.filter((a) => activos.has(a.empleado_id) && puedoTurno(a.empleado_id, a.momento)).map((a) => copiarFila(a, { fecha_jornada: fecha }))
+          aplicar([{ desde: fecha, hasta: fecha, empleado: null, filas }], `Se copiaron ${filas.length} turnos del ${fechaCorta(ayer)}${esAdmin ? '' : ' (tu división)'}`)
         },
       },
     )
   }
 
   const vaciarDia = (fecha: string) => {
-    const n = semana.asignaciones.filter((a) => a.fecha_jornada === fecha).length
-    if (n === 0) return toast.show(`El ${fechaCorta(fecha)} ya está vacío.`)
+    const n = semana.asignaciones.filter((a) => a.fecha_jornada === fecha && puedoTurno(a.empleado_id, a.momento)).length
+    if (n === 0) return toast.show(`El ${fechaCorta(fecha)} ya está vacío${esAdmin ? '' : ' en tu división'}.`)
     setPendiente({
       titulo: `¿Vaciar el ${fechaCorta(fecha)}?`,
       mensaje: `Se quitan los ${n} turnos de ese día, con sus horas corregidas y ausencias. Vas a poder deshacerlo.`,
@@ -254,8 +291,8 @@ export function SemanaPage() {
   }
 
   const limpiarSemana = () => {
-    const n = semana.asignaciones.length
-    const libresSemana = libres.libres.filter((l) => l.fecha >= lunes && l.fecha <= semana.domingo)
+    const n = semana.asignaciones.filter((a) => puedoTurno(a.empleado_id, a.momento)).length
+    const libresSemana = libres.libres.filter((l) => l.fecha >= lunes && l.fecha <= semana.domingo && (esAdmin || (empPorId.has(l.empleado_id) && puedoEmp(empPorId.get(l.empleado_id)!))))
     if (n === 0 && libresSemana.length === 0) return toast.show('Esta semana ya está vacía.')
     const partes = [n ? `los ${n} turnos` : '', libresSemana.length ? `${libresSemana.length === 1 ? 'el día libre marcado' : `los ${libresSemana.length} días libres marcados`}` : '']
       .filter(Boolean)
@@ -266,7 +303,7 @@ export function SemanaPage() {
       label: 'Limpiar semana',
       danger: true,
       run: async () => {
-        const { deshacer, guardado } = semana.aplicar([{ desde: lunes, hasta: semana.domingo, empleado: null, filas: [] }])
+        const { deshacer, guardado } = aplicarSemana([{ desde: lunes, hasta: semana.domingo, empleado: null, filas: [] }])
         const quitados = await Promise.all(libresSemana.map((l) => libres.marcar(l.empleado_id, l.fecha, false)))
         toast.show(`Se limpió la semana del ${rangoSemana(lunes)}`, {
           action: {
@@ -557,6 +594,7 @@ export function SemanaPage() {
                   setEditor({ emp, fecha })
                 }}
                 soloLectura={soloLectura}
+                puedeEditar={puedoEmp}
                 onVerDia={(fecha) => {
                   setDia(fecha)
                   setVista('dia')
@@ -581,6 +619,8 @@ export function SemanaPage() {
                 onQuitarLibre={(emp, fecha) => marcarLibre(emp, fecha, false)}
                 accionesDia={accionesDia}
                 soloLectura={soloLectura}
+                puedeEditar={puedoEmp}
+                puedeTurno={(a) => puedoTurno(a.empleado_id, a.momento)}
               />
             )}
             {vista === 'dia' && (
@@ -593,11 +633,12 @@ export function SemanaPage() {
                 fecha={dia}
                 onAbrir={(emp, fecha) => setEditor({ emp, fecha })}
                 soloLectura={soloLectura}
+                puedeEditar={puedoEmp}
               />
             )}
             {vista === 'lista' && (
               <Lista
-                grupos={grupos}
+                grupos={esAdmin ? grupos : grupos.map((g) => ({ ...g, empleados: g.empleados.filter(puedoEmp) })).filter((g) => g.empleados.length)}
                 tipos={tipos}
                 turnosDe={turnosDe}
                 esLibre={esLibre}
@@ -627,6 +668,7 @@ export function SemanaPage() {
         fecha={editor?.fecha ?? dia}
         turnos={editorTurnos}
         tipos={tipos}
+        permitido={(m) => (editor ? puedoTurno(editor.emp.id, m) : false)}
         horasSemana={editor ? (horasSemana.get(editor.emp.id) ?? 0) : 0}
         onClose={() => setEditor(null)}
         onSet={(op) => editor && setTurno(editor.emp, editor.fecha, op)}

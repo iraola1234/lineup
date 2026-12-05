@@ -24,6 +24,10 @@ type Props = {
   accionesDia: (fecha: string) => MenuItem[]
   /** Encargados: ven la grilla sin poder editar ni arrastrar. */
   soloLectura?: boolean
+  /** Encargado que arma horarios: ¿puede editar a esta persona? */
+  puedeEditar?: (e: Empleado) => boolean
+  /** ¿Puede mover o quitar este turno? (los de otra división quedan fijos) */
+  puedeTurno?: (a: Asignacion) => boolean
 }
 
 /** Estado interno del arrastre (se muta en cada movimiento sin volver a dibujar la grilla). */
@@ -69,6 +73,8 @@ export function GrillaSemana({
   onQuitarLibre,
   accionesDia,
   soloLectura = false,
+  puedeEditar = () => true,
+  puedeTurno = () => true,
 }: Props) {
   const todos = useMemo(() => grupos.flatMap((g) => g.empleados), [grupos])
   const porId = useMemo(() => new Map(todos.map((e) => [e.id, e])), [todos])
@@ -303,6 +309,7 @@ export function GrillaSemana({
                   </th>
                   {dias.map((dia) => {
                     const key = `${e.id}|${dia}`
+                    const ro = soloLectura || !puedeEditar(e)
                     const turnos = turnosDe(e.id, dia)
                     const esDestino = !!drag && drag.destino === key
                     return (
@@ -322,20 +329,21 @@ export function GrillaSemana({
                             const c = turnoColor(a.color)
                             const tmp = a.id.startsWith('tmp-')
                             const origen = drag?.id === a.id
+                            const fijo = ro || !puedeTurno(a)
                             return (
                               <button
                                 key={a.id}
                                 type="button"
-                                disabled={soloLectura}
-                                onPointerDown={soloLectura ? undefined : (ev) => empezar(ev, { tipo: 'turno', id: a.id, a })}
+                                disabled={ro}
+                                onPointerDown={fijo ? undefined : (ev) => empezar(ev, { tipo: 'turno', id: a.id, a })}
                                 onClick={() => {
                                   if (!suprimirClick.current) onAbrir(e, dia)
                                 }}
-                                aria-label={`${e.nombre}, ${fechaCorta(dia)}: ${a.nombre_turno} ${rango(a)}${soloLectura ? '' : '. Editar'}`}
+                                aria-label={`${e.nombre}, ${fechaCorta(dia)}: ${a.nombre_turno} ${rango(a)}${ro ? '' : fijo ? '. De otra división' : '. Editar'}`}
                                 className={`flex flex-1 flex-col items-start justify-center rounded-[10px] border px-2 py-1.5 text-left transition-[transform,box-shadow,opacity] duration-150 select-none disabled:cursor-default ${
-                                  soloLectura ? '' : 'touch-none'
+                                  fijo ? '' : 'touch-none'
                                 } ${
-                                  drag || soloLectura ? '' : 'cursor-grab hover:-translate-y-px hover:shadow-[0_3px_10px_-4px_rgba(28,29,26,0.35)] active:translate-y-0'
+                                  drag || fijo ? '' : 'cursor-grab hover:-translate-y-px hover:shadow-[0_3px_10px_-4px_rgba(28,29,26,0.35)] active:translate-y-0'
                                 } ${origen && modo !== 'copiar' ? 'opacity-35' : ''} ${origen && modo === 'copiar' ? 'ring-2 ring-olive/40' : ''} ${
                                   tmp ? 'opacity-80' : ''
                                 }`}
@@ -353,18 +361,18 @@ export function GrillaSemana({
                           {turnos.length === 0 && esLibre(e.id, dia) && (
                             <button
                               type="button"
-                              disabled={soloLectura}
-                              onPointerDown={soloLectura ? undefined : (ev) => empezar(ev, { tipo: 'libre', id: `libre|${key}`, emp: e, fecha: dia })}
+                              disabled={ro}
+                              onPointerDown={ro ? undefined : (ev) => empezar(ev, { tipo: 'libre', id: `libre|${key}`, emp: e, fecha: dia })}
                               onClick={() => {
                                 if (!suprimirClick.current) onAbrir(e, dia)
                               }}
                               onKeyDown={(ev) => {
-                                if (!soloLectura && (ev.key === 'Delete' || ev.key === 'Backspace')) onQuitarLibre(e, dia)
+                                if (!ro && (ev.key === 'Delete' || ev.key === 'Backspace')) onQuitarLibre(e, dia)
                               }}
-                              aria-label={`${e.nombre}, ${fechaCorta(dia)}: día libre${soloLectura ? '' : '. Cambiar'}`}
+                              aria-label={`${e.nombre}, ${fechaCorta(dia)}: día libre${ro ? '' : '. Cambiar'}`}
                               className={`flex flex-1 items-center justify-center gap-1.5 rounded-[10px] border text-[12px] font-semibold transition-[transform,box-shadow,opacity] duration-150 select-none disabled:cursor-default ${
-                                soloLectura ? '' : 'touch-none'
-                              } ${drag || soloLectura ? '' : 'cursor-grab hover:-translate-y-px hover:shadow-[0_3px_10px_-4px_rgba(28,29,26,0.3)]'} ${
+                                ro ? '' : 'touch-none'
+                              } ${drag || ro ? '' : 'cursor-grab hover:-translate-y-px hover:shadow-[0_3px_10px_-4px_rgba(28,29,26,0.3)]'} ${
                                 drag?.id === `libre|${key}` && modo !== 'copiar' ? 'opacity-35' : ''
                               }`}
                               style={{ background: LIBRE.bg, color: LIBRE.fg, borderColor: LIBRE.bd }}
@@ -373,7 +381,7 @@ export function GrillaSemana({
                               Libre
                             </button>
                           )}
-                          {turnos.length === 0 && !esLibre(e.id, dia) && !soloLectura && (
+                          {turnos.length === 0 && !esLibre(e.id, dia) && !ro && (
                             <button
                               type="button"
                               onClick={() => onAbrir(e, dia)}
