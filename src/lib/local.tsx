@@ -16,6 +16,8 @@ type LocalState = {
   planifico: boolean
   /** ¿Puede armar horarios de esta división? area_id = área de cierre; momento null = cualquiera. */
   puedoPlanificar: (area_id: string, momento: Momento | null) => boolean
+  /** ¿Puede cargar los montos de propina? (admin, o usuario habilitado) */
+  cargoPropinas: boolean
   /** Ficha de empleado vinculada a este usuario (si trabaja en el local). */
   miEmpleadoId: string | null
   recargar: () => Promise<void>
@@ -38,6 +40,7 @@ export function LocalProvider({ children }: { children: ReactNode }) {
   const [misDivisiones, setMisDivisiones] = useState<Division[]>([])
   const [miEmpleadoId, setMiEmpleadoId] = useState<string | null>(null)
   const [puedePlanificar, setPuedePlanificar] = useState(false)
+  const [puedeCargarPropinas, setPuedeCargarPropinas] = useState(false)
 
   /** silencioso: actualiza sin mostrar la pantalla de carga (no se pierde la pantalla actual). */
   const cargar = useCallback(async (silencioso = false) => {
@@ -54,14 +57,14 @@ export function LocalProvider({ children }: { children: ReactNode }) {
     await supabase.rpc('aceptar_invitaciones')
     const { data: m, error } = await supabase
       .from('miembros')
-      .select('rol, local_id, empleado_id, puede_planificar, locales(id, nombre, creado_en)')
+      .select('rol, local_id, empleado_id, puede_planificar, puede_cargar_propinas, locales(id, nombre, creado_en)')
       .eq('usuario_id', uid)
     if (error) {
       setError('No se pudo cargar el local.')
       setLoading(false)
       return
     }
-    type FilaMiembro = { rol: Rol; local_id: string; empleado_id: string | null; puede_planificar?: boolean; locales: (Local & { creado_en: string }) | null }
+    type FilaMiembro = { rol: Rol; local_id: string; empleado_id: string | null; puede_planificar?: boolean; puede_cargar_propinas?: boolean; locales: (Local & { creado_en: string }) | null }
     const filas = ((m ?? []) as unknown as FilaMiembro[]).filter((f) => f.locales)
     // Primero el local donde es admin; si no, el más antiguo
     filas.sort((a, b) => (a.rol === b.rol ? a.locales!.creado_en.localeCompare(b.locales!.creado_en) : a.rol === 'admin' ? -1 : 1))
@@ -75,6 +78,7 @@ export function LocalProvider({ children }: { children: ReactNode }) {
       setRol(f.rol)
       setMiEmpleadoId(f.empleado_id ?? null)
       setPuedePlanificar(!!f.puede_planificar)
+      setPuedeCargarPropinas(!!f.puede_cargar_propinas)
       const { data: d } = await supabase.from('miembro_divisiones').select('area_id, momento').eq('local_id', f.local_id).eq('usuario_id', uid)
       setMisDivisiones((d ?? []) as Division[])
     }
@@ -108,6 +112,7 @@ export function LocalProvider({ children }: { children: ReactNode }) {
     (area_id: string, momento: Momento) => esAdmin || misDivisiones.some((d) => d.area_id === area_id && d.momento === momento),
     [esAdmin, misDivisiones],
   )
+  const cargoPropinas = esAdmin || puedeCargarPropinas
   const planifico = esAdmin || (puedePlanificar && misDivisiones.length > 0)
   const puedoPlanificar = useCallback(
     (area_id: string, momento: Momento | null) =>
@@ -116,7 +121,7 @@ export function LocalProvider({ children }: { children: ReactNode }) {
   )
 
   return (
-    <LocalContext.Provider value={{ local, loading, error, rol, esAdmin, misDivisiones, puedoCerrar, planifico, puedoPlanificar, miEmpleadoId, recargar: () => cargar(true), crearLocal, renombrar }}>
+    <LocalContext.Provider value={{ local, loading, error, rol, esAdmin, misDivisiones, puedoCerrar, planifico, puedoPlanificar, cargoPropinas, miEmpleadoId, recargar: () => cargar(true), crearLocal, renombrar }}>
       {children}
     </LocalContext.Provider>
   )

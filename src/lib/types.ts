@@ -67,6 +67,8 @@ export type Miembro = {
   empleado_id: string | null
   /** Encargado que también arma los horarios de sus divisiones. */
   puede_planificar?: boolean
+  /** Puede cargar los montos de propina (tarjeta y efectivo). */
+  puede_cargar_propinas?: boolean
 }
 
 export type Invitacion = {

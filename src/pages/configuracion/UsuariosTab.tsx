@@ -1,4 +1,4 @@
-import { BadgeCheck, CalendarDays, Check, Copy, Crown, Eye, EyeOff, KeyRound, Mail, Plus, ShieldCheck, Trash2, UserCog, Wand2 } from 'lucide-react'
+import { BadgeCheck, CalendarDays, Check, Wallet, Copy, Crown, Eye, EyeOff, KeyRound, Mail, Plus, ShieldCheck, Trash2, UserCog, Wand2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useToast } from '../../components/toast'
 import {
@@ -35,6 +35,7 @@ type Draft = {
   divisiones: Division[]
   empleado_id: string | null
   puede_planificar: boolean
+  puede_cargar_propinas: boolean
   yo?: boolean
   /** Contraseña inicial (crear) o nueva (restablecer). */
   password: string
@@ -91,7 +92,7 @@ export function UsuariosTab() {
   const cargar = useCallback(async () => {
     if (!supabase) return
     const [m, d, i] = await Promise.all([
-      supabase.from('miembros').select('usuario_id, local_id, rol, email, nombre, empleado_id, puede_planificar').eq('local_id', localId),
+      supabase.from('miembros').select('usuario_id, local_id, rol, email, nombre, empleado_id, puede_planificar, puede_cargar_propinas').eq('local_id', localId),
       supabase.from('miembro_divisiones').select('usuario_id, area_id, momento').eq('local_id', localId),
       supabase.from('invitaciones').select('*').eq('local_id', localId).order('creado_en'),
     ])
@@ -146,8 +147,12 @@ export function UsuariosTab() {
         divisiones: divs,
         empleado_id,
       })
-      if (!msg && draft.rol !== 'admin' && draft.puede_planificar)
-        await supabase.from('miembros').update({ puede_planificar: true }).eq('local_id', localId).eq('email', email)
+      if (!msg && draft.rol !== 'admin' && (draft.puede_planificar || draft.puede_cargar_propinas))
+        await supabase
+          .from('miembros')
+          .update({ puede_planificar: draft.puede_planificar, puede_cargar_propinas: draft.puede_cargar_propinas })
+          .eq('local_id', localId)
+          .eq('email', email)
       setBusy(false)
       if (msg) return toast.show(msg, { tone: 'error' })
       setDraft(null)
@@ -166,7 +171,13 @@ export function UsuariosTab() {
       // A uno mismo no se le cambia el rol (no podés sacarte de administrador)
       const cambios = draft.yo
         ? { nombre: draft.nombre.trim(), empleado_id }
-        : { nombre: draft.nombre.trim(), rol: draft.rol, empleado_id, puede_planificar: draft.rol !== 'admin' && draft.puede_planificar }
+        : {
+            nombre: draft.nombre.trim(),
+            rol: draft.rol,
+            empleado_id,
+            puede_planificar: draft.rol !== 'admin' && draft.puede_planificar,
+            puede_cargar_propinas: draft.rol !== 'admin' && draft.puede_cargar_propinas,
+          }
       const r1 = await supabase.from('miembros').update(cambios).eq('local_id', localId).eq('usuario_id', draft.usuario_id)
       if (draft.yo) {
         setBusy(false)
@@ -270,6 +281,7 @@ export function UsuariosTab() {
               divisiones: [],
               empleado_id: null,
               puede_planificar: false,
+              puede_cargar_propinas: false,
               password: generarContrasena(),
             })
           }
@@ -305,6 +317,7 @@ export function UsuariosTab() {
                         divisiones: p.divisiones,
                         empleado_id: p.empleado_id,
                         puede_planificar: !!p.puede_planificar,
+                        puede_cargar_propinas: !!p.puede_cargar_propinas,
                         yo,
                         password: '',
                       })
@@ -334,6 +347,11 @@ export function UsuariosTab() {
                         {p.rol !== 'admin' && p.puede_planificar && (
                           <Pill {...pillOk}>
                             <CalendarDays size={11} aria-hidden="true" /> Arma horarios
+                          </Pill>
+                        )}
+                        {p.rol !== 'admin' && p.puede_cargar_propinas && (
+                          <Pill {...pillOk}>
+                            <Wallet size={11} aria-hidden="true" /> Carga propinas
                           </Pill>
                         )}
                         {p.empleado_id && empleadoNombre(p.empleado_id) && (
@@ -577,14 +595,21 @@ export function UsuariosTab() {
                       })}
                     </div>
                     <span className="text-xs text-muted">Puede tener más de una, por ejemplo si cubre salón de día y de noche.</span>
-                    <div className="mt-2 rounded-xl border border-line px-3">
+                    <div className="mt-2 divide-y divide-divider rounded-xl border border-line px-3">
                       <Toggle
                         label="También arma los horarios"
-                        description="Puede asignar, mover y quitar turnos de sus divisiones en Horarios. No ve Configuración, Propinas ni Vouchers."
+                        description="Puede asignar, mover y quitar turnos de sus divisiones en Horarios."
                         checked={draft.puede_planificar}
                         onChange={(v) => setDraft({ ...draft, puede_planificar: v })}
                       />
+                      <Toggle
+                        label="Carga las propinas"
+                        description="Puede cargar la tarjeta de cada día y el efectivo de la semana. Los pagos los marca el admin."
+                        checked={draft.puede_cargar_propinas}
+                        onChange={(v) => setDraft({ ...draft, puede_cargar_propinas: v })}
+                      />
                     </div>
+                    <span className="text-xs text-muted">No ve Configuración ni Vouchers.</span>
                   </fieldset>
                 )}
               </>

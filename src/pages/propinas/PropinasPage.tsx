@@ -20,7 +20,7 @@ const fechaPago = (iso: string) => new Date(iso).toLocaleDateString('es-UY', { d
 
 export function PropinasPage() {
   const localId = useLocalId()
-  const { esAdmin } = useLocal()
+  const { esAdmin, cargoPropinas } = useLocal()
   const { areas, empleados, loading: cargandoDatos } = useData()
   const toast = useToast()
 
@@ -152,7 +152,7 @@ export function PropinasPage() {
             >
               <div className="flex items-baseline justify-between">
                 <h2 className="m-0 text-[13px] font-medium text-muted">Tarjeta de cada día</h2>
-                {esAdmin && <span className="text-[11px] text-faint">Se guarda sola</span>}
+                {cargoPropinas && <span className="text-[11px] text-faint">Se guarda sola</span>}
               </div>
               <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
                 {reparto.dias.map((d) => (
@@ -160,7 +160,7 @@ export function PropinasPage() {
                     key={d.fecha}
                     dia={d}
                     hoy={hoy}
-                    editable={esAdmin}
+                    editable={cargoPropinas}
                     sinTurnos={!semana.asignaciones.some((a) => a.fecha_jornada === d.fecha)}
                     onGuardar={(n) => guardarDia(d.fecha, n)}
                   />
@@ -175,7 +175,7 @@ export function PropinasPage() {
                     </span>
                   )}
                 </div>
-                {esAdmin ? (
+                {cargoPropinas ? (
                   <InputPesos valor={propina.efectivo} ariaLabel="Propina en efectivo de la semana" onGuardar={guardarEfectivo} />
                 ) : (
                   <span className="font-mono text-[15px] font-semibold">{propina.efectivo > 0 ? fmtPesos(propina.efectivo) : '—'}</span>
