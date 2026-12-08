@@ -53,6 +53,7 @@ export function PropinasPage() {
 
   const pagado = propina.pagos.reduce((s, p) => s + p.monto, 0)
   const pendientes = filas.filter((f) => !f.pago && f.parte > 0)
+  const conDiferencia = filas.filter((f) => f.pago && Math.abs(f.pago.monto - f.parte) >= 1)
   const conMonto = reparto.total > 0
 
   // ¿Quedan divisiones sin confirmar en días ya pasados?
@@ -80,7 +81,15 @@ export function PropinasPage() {
     return ok
   }
 
+  /** Antes de registrar un pago, confirma que los montos (tarjeta y efectivo) no cambiaron en otro lado. */
+  const montosAlDia = async () => {
+    if (await propina.verificarMontos()) return true
+    toast.show('La propina de la semana cambió (alguien cargó tarjeta o efectivo). Ya se actualizó: revisá el total y volvé a marcar.', { tone: 'error' })
+    return false
+  }
+
   const pagar = async (f: Fila) => {
+    if (!(await montosAlDia())) return
     const ok = await propina.marcarPagados([{ empleado_id: f.emp.id, monto: f.parte }])
     if (!ok) return toast.show('No se pudo registrar el pago.', { tone: 'error' })
     toast.show(`${f.emp.nombre.split(' ')[0]}: ${fmtPesos(f.parte)} pagado`, {
@@ -97,9 +106,29 @@ export function PropinasPage() {
     })
   }
 
+  /** Pago registrado por menos (o más) de lo que hoy le toca: se actualiza al total actual. */
+  const actualizarPago = async (f: Fila) => {
+    if (!f.pago || !(await montosAlDia())) return
+    const antes = f.pago
+    const ok = await propina.marcarPagados([{ empleado_id: f.emp.id, monto: f.parte }])
+    if (!ok) return toast.show('No se pudo actualizar el pago.', { tone: 'error' })
+    toast.show(`${f.emp.nombre.split(' ')[0]}: pago actualizado a ${fmtPesos(f.parte)}`, {
+      action: { label: 'Deshacer', onClick: () => propina.marcarPagados([{ empleado_id: antes.empleado_id, monto: antes.monto }]) },
+    })
+  }
+
+  const actualizarTodos = async () => {
+    if (!(await montosAlDia())) return
+    const antes = conDiferencia.map((f) => ({ empleado_id: f.emp.id, monto: f.pago!.monto }))
+    const ok = await propina.marcarPagados(conDiferencia.map((f) => ({ empleado_id: f.emp.id, monto: f.parte })))
+    if (!ok) return toast.show('No se pudieron actualizar los pagos.', { tone: 'error' })
+    toast.show(`${antes.length} pagos actualizados al total`, { action: { label: 'Deshacer', onClick: () => propina.marcarPagados(antes) } })
+  }
+
   const pagarPendientes = async () => {
-    const lista = pendientes.map((f) => ({ empleado_id: f.emp.id, monto: f.parte }))
     setPagarTodos(false)
+    if (!(await montosAlDia())) return
+    const lista = pendientes.map((f) => ({ empleado_id: f.emp.id, monto: f.parte }))
     const ok = await propina.marcarPagados(lista)
     if (!ok) return toast.show('No se pudieron registrar los pagos.', { tone: 'error' })
     toast.show(`${lista.length} pagos registrados`, { action: { label: 'Deshacer', onClick: () => propina.desmarcar(lista.map((l) => l.empleado_id)) } })
@@ -235,6 +264,11 @@ export function PropinasPage() {
                       Marcar todos como pagados
                     </Button>
                   )}
+                  {esAdmin && conDiferencia.length > 1 && (
+                    <Button onClick={actualizarTodos} icon={<AlertTriangle size={16} />} className="mt-1">
+                      Actualizar {conDiferencia.length} pagos al total
+                    </Button>
+                  )}
                 </div>
               )}
             </section>
@@ -306,12 +340,23 @@ export function PropinasPage() {
                                   {diferencia && (
                                     <span className="ml-1.5 inline-flex items-center gap-1 font-sans font-medium text-warn">
                                       <AlertTriangle size={11} aria-hidden="true" />
-                                      se pagó {fmtPesos(f.pago!.monto)}
+                                      se registró {fmtPesos(f.pago!.monto)}
                                     </span>
                                   )}
                                 </span>
                               </span>
                             </button>
+                            {diferencia && esAdmin && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => actualizarPago(f)}
+                                className="shrink-0 text-warn max-sm:px-2"
+                                title={`Registrar el pago por el total actual (${fmtPesos(f.parte)})`}
+                              >
+                                Actualizar
+                              </Button>
+                            )}
                             <span className={`shrink-0 font-mono text-[15px] font-semibold ${conMonto ? 'text-money' : 'text-faint'}`}>
                               {conMonto ? fmtPesos(f.parte) : '—'}
                             </span>

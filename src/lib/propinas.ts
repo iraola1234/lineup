@@ -135,6 +135,37 @@ export function usePropinaSemana(localId: string, lunes: string, domingo: string
     reload()
   }, [reload])
 
+  // Otro usuario puede cargar montos mientras la página está abierta: al volver a la pestaña se actualiza
+  useEffect(() => {
+    const alVolver = () => {
+      if (document.visibilityState === 'visible') reload()
+    }
+    document.addEventListener('visibilitychange', alVolver)
+    window.addEventListener('focus', alVolver)
+    return () => {
+      document.removeEventListener('visibilitychange', alVolver)
+      window.removeEventListener('focus', alVolver)
+    }
+  }, [reload])
+
+  /** ¿Los montos en pantalla siguen siendo los de la base? Si no, los recarga y devuelve false. */
+  const verificarMontos = async () => {
+    if (!supabase) return false
+    const [m, e] = await Promise.all([
+      supabase.from('propinas_dia').select('fecha, monto').eq('local_id', localId).gte('fecha', lunes).lte('fecha', domingo),
+      supabase.from('propinas_semana').select('efectivo').eq('local_id', localId).eq('lunes', lunes).maybeSingle(),
+    ])
+    if (m.error || e.error) return false
+    const frescos = new Map((m.data ?? []).map((x) => [x.fecha as string, Number(x.monto)]))
+    const efectivoFresco = Number(e.data?.efectivo ?? 0)
+    const iguales =
+      Math.abs(efectivoFresco - efectivo) < 0.005 &&
+      frescos.size === montos.size &&
+      [...frescos].every(([f, n]) => Math.abs((montos.get(f) ?? -1) - n) < 0.005)
+    if (!iguales) await reload()
+    return iguales
+  }
+
   /** Guarda (o borra, si es 0) la propina de un día. */
   const guardarDia = async (fecha: string, n: number) => {
     if (!supabase) return false
@@ -186,5 +217,5 @@ export function usePropinaSemana(localId: string, lunes: string, domingo: string
     return !error
   }
 
-  return { montos, efectivo, pagos, loading, error, reload, guardarDia, guardarEfectivo, marcarPagados, desmarcar }
+  return { montos, efectivo, pagos, loading, error, reload, verificarMontos, guardarDia, guardarEfectivo, marcarPagados, desmarcar }
 }
